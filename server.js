@@ -28,6 +28,7 @@ function publicState(room, token) {
   const seat = room.players.findIndex(player => !player.ai && player.token === token);
   return {
     code: room.code,
+    serverNow: Date.now(),
     seat,
     hostSeat: room.players.findIndex(player => !player.ai && player.token === room.hostToken),
     players: room.players.map((player, index) => ({ name: player.name, color: Game.COLORS[index], ai: !!player.ai })),
@@ -36,6 +37,7 @@ function publicState(room, token) {
       used: room.game.used,
       blocked: room.game.blocked,
       turn: room.game.turn,
+      turnDeadline: room.game.turnDeadline,
       moves: room.game.moves,
       finished: room.game.finished,
       scores: room.players.map((_, index) => Game.score(room.game, index)),
@@ -59,6 +61,61 @@ function closeClients(room, token = null) {
   }
 }
 
+function skipTurn(game, player) {
+  game.blocked[player] = true;
+  game.log.push({ type: "blocked", player });
+  for (let step = 1; step <= 4; step++) {
+    const next = (player + step) % 4;
+    if (game.blocked[next]) continue;
+    if (Game.hasMove(game, next)) { game.turn = next; return; }
+    game.blocked[next] = true;
+    game.log.push({ type: "blocked", player: next });
+  }
+  game.turn = -1;
+  game.finished = true;
+}
+
+function turnDuration() {
+  const configured = Number(process.env.TURN_MS);
+  return Number.isFinite(configured) && configured > 0 ? configured : 60000;
+}
+
+function armTurn(room) {
+  if (room.turnTimer) clearTimeout(room.turnTimer);
+  room.turnTimer = null;
+  if (!room.game || room.game.finished) {
+    if (room.game) room.game.turnDeadline = null;
+    return;
+  }
+  const game = room.game;
+  game.turnDeadline = Date.now() + turnDuration();
+  const turn = game.turn, deadline = game.turnDeadline;
+  room.turnTimer = setTimeout(() => expireTurn(room, game, turn, deadline), Math.max(0, deadline - Date.now()));
+  room.turnTimer.unref();
+}
+
+function expireTurn(room, game, turn, deadline) {
+  if (room.game !== game || game.finished || game.turn !== turn || game.turnDeadline !== deadline) return false;
+  if (Date.now() < deadline) {
+    room.turnTimer = setTimeout(() => expireTurn(room, game, turn, deadline), deadline - Date.now());
+    room.turnTimer.unref();
+    return false;
+  }
+  if (room.turnTimer) clearTimeout(room.turnTimer);
+  room.turnTimer = null;
+  const move = AI.chooseRandomMove(game, turn);
+  if (move) {
+    const error = Game.place(game, turn, move.pieceId, move.orientation, move.x, move.y);
+    if (error) { console.error("Timed move rejected:", error); skipTurn(game, turn); }
+  } else skipTurn(game, turn);
+  game.log.push({ type: "timeout", player: turn });
+  if (game.log.length > 12) game.log.splice(0, game.log.length - 12);
+  armTurn(room);
+  broadcast(room);
+  scheduleAi(room);
+  return true;
+}
+
 function scheduleAi(room) {
   if (room.aiTimer || !room.game || room.game.finished || !room.players[room.game.turn]?.ai) return;
   room.aiTimer = setTimeout(() => {
@@ -69,14 +126,8 @@ function scheduleAi(room) {
     if (move) {
       const error = Game.place(room.game, player, move.pieceId, move.orientation, move.x, move.y);
       if (error) { console.error("AI move rejected:", error); return; }
-    } else {
-      room.game.blocked[player] = true;
-      room.game.log.push({ type: "blocked", player });
-      const next = [1, 2, 3, 4].map(step => (player + step) % 4)
-        .find(index => !room.game.blocked[index] && Game.hasMove(room.game, index));
-      room.game.turn = next ?? -1;
-      room.game.finished = next === undefined;
-    }
+    } else skipTurn(room.game, player);
+    armTurn(room);
     broadcast(room);
     scheduleAi(room);
   }, 650);
@@ -156,6 +207,7 @@ async function api(req, res, pathname, url) {
     closeClients(room, body.token);
     if (!room.hostToken) {
       if (room.aiTimer) clearTimeout(room.aiTimer);
+      if (room.turnTimer) clearTimeout(room.turnTimer);
       closeClients(room);
       rooms.delete(room.code);
     } else {
@@ -170,14 +222,20 @@ async function api(req, res, pathname, url) {
     if (room.game && !room.game.finished) return send(res, 409, { error: "진행 중인 게임이 있습니다." });
     if (room.players.length === 3) room.players.push({ name: "코너봇", token: null, ai: true });
     room.game = Game.createGame();
+    armTurn(room);
     broadcast(room);
     return send(res, 200, { ok: true });
   }
   if (pathname === "/api/place") {
     if (!room.game) return send(res, 409, { error: "아직 게임이 시작되지 않았습니다." });
+    if (!room.game.finished && Date.now() >= room.game.turnDeadline) {
+      expireTurn(room, room.game, room.game.turn, room.game.turnDeadline);
+      return send(res, 409, { error: "60초가 지나 랜덤으로 조각을 놓았습니다." });
+    }
     const { pieceId, orientation, x, y } = body;
     const error = Game.place(room.game, seat, pieceId, orientation, x, y);
     if (error) return send(res, 400, { error });
+    armTurn(room);
     broadcast(room);
     scheduleAi(room);
     return send(res, 200, { ok: true });
@@ -206,7 +264,11 @@ const heartbeat = setInterval(() => {
     try { client.res.write(": ping\n\n"); } catch { room.clients.delete(client); }
   }
   for (const [id, room] of rooms) {
-    if (Date.now() - room.created > 24 * 60 * 60 * 1000 && room.clients.size === 0) rooms.delete(id);
+    if (Date.now() - room.created > 24 * 60 * 60 * 1000 && room.clients.size === 0) {
+      if (room.aiTimer) clearTimeout(room.aiTimer);
+      if (room.turnTimer) clearTimeout(room.turnTimer);
+      rooms.delete(id);
+    }
   }
 }, 25000);
 heartbeat.unref();

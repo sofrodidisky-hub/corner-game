@@ -41,7 +41,7 @@
           <div class="lobby-footer"><p>사람 3명이면 초록색 자리에 AI가 들어옵니다.<br>차례는 파랑 → 노랑 → 빨강 → 초록 순서예요.</p><button id="start" class="primary">게임 시작 <span>→</span></button></div>
         </div>
         <div id="play" class="play hidden">
-          <div class="table-area"><div class="board-toolbar"><div><span class="live-dot"></span><strong id="turn-label"></strong><small id="turn-detail"></small></div><span id="move-count"></span></div><div id="board" class="board" role="grid" aria-label="20×20 게임판"></div><p class="board-help">말을 고른 뒤 놓을 위치에 마우스를 올려보세요. 초록색이면 놓을 수 있습니다.</p></div>
+          <div class="table-area"><div class="board-toolbar"><div><span class="live-dot"></span><strong id="turn-label"></strong><small id="turn-detail"></small></div><div class="board-meta"><span id="move-count"></span><span id="timer" class="turn-timer" aria-label="차례 남은 시간">01:00</span></div></div><div id="board" class="board" role="grid" aria-label="20×20 게임판"></div><p class="board-help">한 차례는 60초입니다. 시간이 끝나면 가능한 위치에 조각이 무작위로 놓입니다.</p></div>
           <aside class="side"><div class="score-panel"><h2>플레이어</h2><div id="players"></div></div><div class="piece-panel"><div class="panel-heading"><div><h2>내 조각</h2><p id="piece-count"></p></div><button id="clear" class="text-button">선택 해제</button></div><div id="pieces" class="pieces"></div><div class="controls"><button id="rotate" class="secondary">↻ 회전 <kbd>R</kbd></button><button id="flip" class="secondary">⇄ 뒤집기 <kbd>F</kbd></button></div><p class="control-help">조각을 선택하고 보드를 클릭해 놓으세요.</p></div><div id="result" class="result hidden"></div></aside>
         </div>
       </section>

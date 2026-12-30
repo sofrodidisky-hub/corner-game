@@ -37,6 +37,17 @@ test("AI chooses a legal opening and a legal follow-up", () => {
   assert.notEqual(first.pieceId, second.pieceId);
 });
 
+test("timeout choice is a legal, unused placement", () => {
+  const game = G.createGame();
+  const first = AI.chooseRandomMove(game, 0, () => 0.4);
+  assert.equal(G.placementError(game, 0, first.pieceId, first.orientation, first.x, first.y), null);
+  game.turn = 0;
+  assert.equal(G.place(game, 0, first.pieceId, first.orientation, first.x, first.y), null);
+  const second = AI.chooseRandomMove(game, 0, () => 0.4);
+  assert.equal(G.placementError(game, 0, second.pieceId, second.orientation, second.x, second.y), null);
+  assert.notEqual(first.pieceId, second.pieceId);
+});
+
 test("server accepts four friends and enforces turn order", async t => {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
@@ -106,6 +117,27 @@ test("server accepts four friends and enforces turn order", async t => {
   assert.equal((await post("leave", waiting[3])).status, 200);
   assert.equal((await post("leave", last)).status, 200);
   assert.equal((await fetch(`${base}/api/state?code=${waiting[0].code}&token=${last.token}`)).status, 403);
+
+  const priorDuration = process.env.TURN_MS;
+  process.env.TURN_MS = "250";
+  try {
+    const timed = [(await post("create", { name: "시간제 방장" })).body];
+    for (const name of ["A", "B", "C"]) timed.push((await post("join", { name, code: timed[0].code })).body);
+    assert.equal((await post("start", timed[0])).status, 200);
+    let timedState = await trioStateFor(timed[0]);
+    assert.ok(timedState.game.turnDeadline > timedState.serverNow);
+    for (let attempt = 0; attempt < 30; attempt++) {
+      timedState = await trioStateFor(timed[0]);
+      if (timedState.game.used[0].length > 0) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(timedState.game.used[0].length, 1);
+    assert.equal(timedState.game.log.find(entry => entry.type === "timeout")?.player, 0);
+    for (const player of timed) assert.equal((await post("leave", player)).status, 200);
+  } finally {
+    if (priorDuration === undefined) delete process.env.TURN_MS;
+    else process.env.TURN_MS = priorDuration;
+  }
 
   async function trioStateFor(player) {
     return (await fetch(`${base}/api/state?code=${player.code}&token=${player.token}`)).json();

@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const COLOR_KO = ["파랑", "노랑", "빨강", "초록"];
 let state = null, session = null, stream = null;
 let selectedPiece = null, orientation = 0, hover = null, busy = false, toastTimer;
+let serverOffset = 0;
 const cells = [];
 
 function toast(message) {
@@ -34,12 +35,22 @@ async function connect() {
     const response = await fetch(`/api/state?${query}`);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
+    serverOffset = data.serverNow - Date.now();
     state = data;
     render();
     stream = new EventSource(`/api/events?${query}`);
     stream.onmessage = event => {
       const next = JSON.parse(event.data);
-      if (session?.code === next.code) { state = next; render(); }
+      if (session?.code === next.code) {
+        const previous = state;
+        serverOffset = next.serverNow - Date.now();
+        state = next;
+        render();
+        if (previous?.game && next.game?.log.at(-1)?.type === "timeout" &&
+            (previous.game.moves !== next.game.moves || previous.game.turn !== next.game.turn)) {
+          toast(`${next.players[next.game.log.at(-1).player].name}의 시간이 끝나 무작위로 놓았습니다.`);
+        }
+      }
     };
   } catch (error) {
     session = null;
@@ -162,7 +173,20 @@ function render() {
   $("turn-label").textContent = state.game.finished ? "게임 종료" : turn === state.seat ? "내 차례예요!" : state.players[turn].ai ? "코너봇이 생각 중…" : `${state.players[turn].name}의 차례`;
   $("turn-detail").textContent = state.game.finished ? "점수를 확인하세요" : `(${COLOR_KO[turn]})`;
   $("move-count").textContent = `${state.game.moves}번째 조각`;
+  updateTimer();
   renderBoard(); renderPlayers(); renderPieces(); renderResult();
+}
+
+function updateTimer() {
+  const timer = $("timer");
+  if (!state?.game || state.game.finished || !state.game.turnDeadline) {
+    timer.textContent = "--:--";
+    timer.classList.remove("urgent");
+    return;
+  }
+  const seconds = Math.max(0, Math.ceil((state.game.turnDeadline - Date.now() - serverOffset) / 1000));
+  timer.textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  timer.classList.toggle("urgent", seconds <= 10);
 }
 
 function canPlay() { return state?.game && !state.game.finished && state.game.turn === state.seat && selectedPiece !== null; }
@@ -268,6 +292,7 @@ document.onkeydown = event => {
   if (event.key.toLowerCase() === "f") changeOrientation("flip");
 };
 initBoard();
+setInterval(updateTimer, 250);
 $("name").value = localStorage.getItem("corner-name") || "";
 const roomFromLink = new URLSearchParams(location.search).get("room")?.toUpperCase();
 if (roomFromLink) {
