@@ -4,6 +4,7 @@ const COLOR_KO = ["파랑", "노랑", "빨강", "초록"];
 let state = null, session = null, stream = null;
 let selectedPiece = null, orientation = 0, hover = null, busy = false, toastTimer;
 let serverOffset = 0;
+let resultDismissed = false;
 const cells = [];
 
 function toast(message) {
@@ -54,6 +55,7 @@ async function connect() {
     };
   } catch (error) {
     session = null;
+    document.querySelector(".shell").classList.remove("in-game");
     $("entry").classList.remove("hidden");
     $("room").classList.add("hidden");
     toast(error.message);
@@ -141,23 +143,39 @@ function renderPieces() {
 }
 
 function renderResult() {
-  const box = $("result");
-  if (!state.game.finished) { box.classList.add("hidden"); return; }
-  box.classList.remove("hidden"); box.replaceChildren();
-  const max = Math.max(...state.game.scores);
-  const winners = state.players.filter((_, i) => state.game.scores[i] === max).map(p => p.name).join(", ");
-  const title = document.createElement("h2"); title.textContent = `🏆 ${winners} 승리!`;
-  const desc = document.createElement("p"); desc.textContent = "남은 칸 1개당 -1점. 모든 조각을 놓으면 +15점, 마지막 조각이 1칸이면 +5점입니다.";
-  box.append(title, desc);
-  if (state.seat === state.hostSeat) {
-    const again = document.createElement("button"); again.className = "primary"; again.textContent = "다시 하기";
-    again.onclick = async () => { try { await request("start", session); } catch (error) { toast(error.message); } };
-    box.append(again);
+  const overlay = $("end-overlay");
+  if (!state.game.finished) {
+    resultDismissed = false;
+    overlay.classList.add("hidden");
+    $("show-result").classList.add("hidden");
+    return;
   }
+  const max = Math.max(...state.game.scores);
+  const winners = state.players.filter((_, i) => state.game.scores[i] === max);
+  $("winner-title").textContent = `${winners.map(player => player.name).join(", ")} ${winners.length > 1 ? "공동 승리!" : "승리!"}`;
+  $("end-summary").textContent = `총 ${state.game.moves}개의 조각을 놓았어요`;
+  const rankings = $("end-rankings"); rankings.replaceChildren();
+  const order = state.players.map((player, index) => ({ ...player, index, score: state.game.scores[index] }))
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+  for (const player of order) {
+    const row = document.createElement("div");
+    row.className = `end-rank${player.score === max ? " winner" : ""}`;
+    const rank = document.createElement("span"); rank.className = "end-place";
+    rank.textContent = String(state.game.scores.filter(score => score > player.score).length + 1);
+    const dot = document.createElement("span"); dot.className = `player-dot ${player.color}`;
+    const name = document.createElement("strong"); name.textContent = `${player.name}${player.index === state.seat ? " (나)" : ""}`;
+    const score = document.createElement("span"); score.className = "end-score";
+    score.textContent = `${player.score > 0 ? "+" : ""}${player.score}점`;
+    row.append(rank, dot, name, score); rankings.append(row);
+  }
+  $("end-again").classList.toggle("hidden", state.seat !== state.hostSeat);
+  $("show-result").classList.toggle("hidden", !resultDismissed);
+  overlay.classList.toggle("hidden", resultDismissed);
 }
 
 function render() {
   if (!state) return;
+  document.querySelector(".shell").classList.toggle("in-game", !!state.game);
   $("entry").classList.add("hidden"); $("room").classList.remove("hidden");
   $("room-code").textContent = state.code;
   $("lobby").classList.toggle("hidden", !!state.game);
@@ -262,6 +280,9 @@ $("join").onclick = async () => {
   } catch (error) { toast(error.message); }
 };
 $("start").onclick = async () => { try { await request("start", session); } catch (error) { toast(error.message); } };
+$("end-again").onclick = async () => { try { await request("start", session); } catch (error) { toast(error.message); } };
+$("end-view").onclick = () => { resultDismissed = true; renderResult(); };
+$("show-result").onclick = () => { resultDismissed = false; renderResult(); };
 $("leave").onclick = async () => {
   if (!session) return;
   $("leave").disabled = true;
@@ -272,6 +293,9 @@ $("leave").onclick = async () => {
     localStorage.removeItem(`corner-room-${session.code}`);
     history.replaceState(null, "", "/");
     session = null; state = null; selectedPiece = null; hover = null;
+    resultDismissed = false;
+    document.querySelector(".shell").classList.remove("in-game");
+    $("end-overlay").classList.add("hidden");
     $("room").classList.add("hidden");
     $("entry").classList.remove("hidden");
     $("code").value = "";

@@ -42,11 +42,22 @@
         </div>
         <div id="play" class="play hidden">
           <div class="table-area"><div class="board-toolbar"><div><span class="live-dot"></span><strong id="turn-label"></strong><small id="turn-detail"></small></div><div class="board-meta"><span id="move-count"></span><span id="timer" class="turn-timer" aria-label="차례 남은 시간">01:00</span></div></div><div id="board" class="board" role="grid" aria-label="20×20 게임판"></div><p class="board-help">한 차례는 60초입니다. 시간이 끝나면 가능한 위치에 조각이 무작위로 놓입니다.</p></div>
-          <aside class="side"><div class="score-panel"><h2>플레이어</h2><div id="players"></div></div><div class="piece-panel"><div class="panel-heading"><div><h2>내 조각</h2><p id="piece-count"></p></div><button id="clear" class="text-button">선택 해제</button></div><div id="pieces" class="pieces"></div><div class="controls"><button id="rotate" class="secondary">↻ 회전 <kbd>R</kbd></button><button id="flip" class="secondary">⇄ 뒤집기 <kbd>F</kbd></button></div><p class="control-help">조각을 선택하고 보드를 클릭해 놓으세요.</p></div><div id="result" class="result hidden"></div></aside>
+          <aside class="side"><div class="score-panel"><h2>플레이어</h2><div id="players"></div><button id="show-result" class="text-button hidden" type="button">결과 다시 보기</button></div><div class="piece-panel"><div class="panel-heading"><div><h2>내 조각</h2><p id="piece-count"></p></div><button id="clear" class="text-button">선택 해제</button></div><div id="pieces" class="pieces"></div><div class="controls"><button id="rotate" class="secondary">↻ 회전 <kbd>R</kbd></button><button id="flip" class="secondary">⇄ 뒤집기 <kbd>F</kbd></button></div><p class="control-help">조각을 선택하고 보드를 클릭해 놓으세요.</p></div></aside>
         </div>
       </section>
     </main>
     <footer>블록커스의 4인 규칙을 바탕으로 만든 비공식 개인용 웹 게임</footer>
+  </div>
+  <div id="end-overlay" class="end-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="winner-title">
+    <div class="end-card" tabindex="-1">
+      <div class="end-sparkles" aria-hidden="true"><span>✦</span><span>✧</span><span>✦</span></div>
+      <p class="end-eyebrow">GAME FINISHED</p>
+      <div class="end-crown" aria-hidden="true">♛</div>
+      <h2 id="winner-title"></h2>
+      <p id="end-summary" class="end-summary"></p>
+      <div id="end-rankings" class="end-rankings"></div>
+      <div class="end-actions"><button id="end-again" class="end-primary hidden" type="button">다시 하기</button><button id="end-view" class="end-secondary" type="button">보드 보기</button></div>
+    </div>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/game.js"></script><script src="/app.js"></script>
