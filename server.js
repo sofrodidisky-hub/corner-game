@@ -29,6 +29,7 @@ function publicState(room, token) {
   return {
     code: room.code,
     seat,
+    hostSeat: room.players.findIndex(player => !player.ai && player.token === room.hostToken),
     players: room.players.map((player, index) => ({ name: player.name, color: Game.COLORS[index], ai: !!player.ai })),
     game: room.game ? {
       board: room.game.board,
@@ -47,6 +48,14 @@ function broadcast(room) {
   for (const client of room.clients) {
     try { client.res.write(`data: ${JSON.stringify(publicState(room, client.token))}\n\n`); }
     catch { room.clients.delete(client); }
+  }
+}
+
+function closeClients(room, token = null) {
+  for (const client of room.clients) {
+    if (token !== null && client.token !== token) continue;
+    room.clients.delete(client);
+    client.res.end();
   }
 }
 
@@ -121,7 +130,8 @@ async function api(req, res, pathname, url) {
   if (pathname === "/api/create") {
     const name = String(body.name || "").trim().slice(0, 20);
     if (!name) return send(res, 400, { error: "이름을 입력해 주세요." });
-    const room = { code: code(), players: [{ name, token: crypto.randomBytes(24).toString("hex") }], game: null, clients: new Set(), created: Date.now() };
+    const token = crypto.randomBytes(24).toString("hex");
+    const room = { code: code(), players: [{ name, token }], hostToken: token, game: null, clients: new Set(), created: Date.now() };
     rooms.set(room.code, room);
     return send(res, 200, { code: room.code, token: room.players[0].token });
   }
@@ -139,8 +149,23 @@ async function api(req, res, pathname, url) {
   const access = auth(body);
   if (access.error) return send(res, 403, { error: access.error });
   const { room, seat } = access;
+  if (pathname === "/api/leave") {
+    if (room.game) room.players[seat] = { name: `코너봇 ${seat + 1}`, token: null, ai: true };
+    else room.players.splice(seat, 1);
+    if (room.hostToken === body.token) room.hostToken = room.players.find(player => !player.ai)?.token || null;
+    closeClients(room, body.token);
+    if (!room.hostToken) {
+      if (room.aiTimer) clearTimeout(room.aiTimer);
+      closeClients(room);
+      rooms.delete(room.code);
+    } else {
+      broadcast(room);
+      scheduleAi(room);
+    }
+    return send(res, 200, { ok: true });
+  }
   if (pathname === "/api/start") {
-    if (seat !== 0) return send(res, 403, { error: "방장만 시작할 수 있습니다." });
+    if (room.hostToken !== body.token) return send(res, 403, { error: "방장만 시작할 수 있습니다." });
     if (room.players.length < 3 || room.players.length > 4) return send(res, 409, { error: "친구 3명 또는 AI를 포함해 4명이 필요합니다." });
     if (room.game && !room.game.finished) return send(res, 409, { error: "진행 중인 게임이 있습니다." });
     if (room.players.length === 3) room.players.push({ name: "코너봇", token: null, ai: true });

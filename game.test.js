@@ -75,4 +75,39 @@ test("server accepts four friends and enforces turn order", async t => {
   }
   assert.equal(aiState.game.used[3].length, 1);
   assert.equal(aiState.game.turn, 0);
+
+  assert.equal((await post("leave", trio[0])).status, 200);
+  assert.equal((await post("place", { ...trio[0], pieceId: 1, orientation: 0, x: 1, y: 1 })).status, 403);
+  const afterHostLeaves = await (await fetch(`${base}/api/state?code=${trio[1].code}&token=${trio[1].token}`)).json();
+  assert.equal(afterHostLeaves.hostSeat, 1);
+  assert.equal(afterHostLeaves.players[0].ai, true);
+  for (let attempt = 0; attempt < 40; attempt++) {
+    aiState = await trioStateFor(trio[1]);
+    if (aiState.game.used[0].length > 1) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(aiState.game.used[0].length, 2);
+
+  const waiting = [(await post("create", { name: "새 방장" })).body];
+  waiting.push((await post("join", { name: "나갈 친구", code: waiting[0].code })).body);
+  waiting.push((await post("join", { name: "남을 친구", code: waiting[0].code })).body);
+  assert.equal((await post("leave", waiting[1])).status, 200);
+  let waitingState = await trioStateFor(waiting[2]);
+  assert.equal(waitingState.players.length, 2);
+  waiting.push((await post("join", { name: "새 친구", code: waiting[0].code })).body);
+  assert.equal((await post("leave", waiting[0])).status, 200);
+  waitingState = await trioStateFor(waiting[2]);
+  assert.equal(waitingState.hostSeat, 0);
+  assert.equal(waitingState.players.length, 2);
+  assert.equal((await post("start", waiting[2])).status, 409);
+  const last = (await post("join", { name: "마지막 친구", code: waiting[0].code })).body;
+  assert.equal((await post("start", waiting[2])).status, 200);
+  assert.equal((await post("leave", waiting[2])).status, 200);
+  assert.equal((await post("leave", waiting[3])).status, 200);
+  assert.equal((await post("leave", last)).status, 200);
+  assert.equal((await fetch(`${base}/api/state?code=${waiting[0].code}&token=${last.token}`)).status, 403);
+
+  async function trioStateFor(player) {
+    return (await fetch(`${base}/api/state?code=${player.code}&token=${player.token}`)).json();
+  }
 });

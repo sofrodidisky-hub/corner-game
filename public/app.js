@@ -37,7 +37,10 @@ async function connect() {
     state = data;
     render();
     stream = new EventSource(`/api/events?${query}`);
-    stream.onmessage = event => { state = JSON.parse(event.data); render(); };
+    stream.onmessage = event => {
+      const next = JSON.parse(event.data);
+      if (session?.code === next.code) { state = next; render(); }
+    };
   } catch (error) {
     session = null;
     $("entry").classList.remove("hidden");
@@ -73,11 +76,11 @@ function renderLobby() {
     const number = document.createElement("span"); number.className = "seat-number"; number.textContent = `PLAYER 0${index + 1}`;
     const icon = document.createElement("div"); icon.className = `seat-icon ${G.COLORS[index]}`; icon.textContent = ["◆", "●", "■", "▲"][index];
     const name = document.createElement("strong"); name.textContent = player ? player.name + (index === state.seat ? " (나)" : "") : "참가자 기다리는 중";
-    const caption = document.createElement("small"); caption.textContent = `${COLOR_KO[index]}${index === 0 ? " · 방장" : player?.ai ? " · AI 참가 예정" : ""}`;
+    const caption = document.createElement("small"); caption.textContent = `${COLOR_KO[index]}${index === state.hostSeat ? " · 방장" : player?.ai ? " · AI 참가 예정" : ""}`;
     card.append(number, icon, name, caption); seats.append(card);
   }
-  $("start").disabled = state.seat !== 0 || state.players.length < 3;
-  $("start").textContent = state.seat === 0
+  $("start").disabled = state.seat !== state.hostSeat || state.players.length < 3;
+  $("start").textContent = state.seat === state.hostSeat
     ? state.players.length === 3 ? "AI와 시작 →" : state.players.length === 4 ? "4명으로 시작 →" : "친구를 기다리는 중"
     : "방장이 시작하기를 기다리는 중";
 }
@@ -135,8 +138,8 @@ function renderResult() {
   const title = document.createElement("h2"); title.textContent = `🏆 ${winners} 승리!`;
   const desc = document.createElement("p"); desc.textContent = "남은 칸 1개당 -1점. 모든 조각을 놓으면 +15점, 마지막 조각이 1칸이면 +5점입니다.";
   box.append(title, desc);
-  if (state.seat === 0) {
-    const again = document.createElement("button"); again.className = "primary"; again.textContent = "같은 멤버로 다시 하기";
+  if (state.seat === state.hostSeat) {
+    const again = document.createElement("button"); again.className = "primary"; again.textContent = "다시 하기";
     again.onclick = async () => { try { await request("start", session); } catch (error) { toast(error.message); } };
     box.append(again);
   }
@@ -235,6 +238,23 @@ $("join").onclick = async () => {
   } catch (error) { toast(error.message); }
 };
 $("start").onclick = async () => { try { await request("start", session); } catch (error) { toast(error.message); } };
+$("leave").onclick = async () => {
+  if (!session) return;
+  $("leave").disabled = true;
+  try {
+    const wasPlaying = !!state?.game && !state.game.finished;
+    await request("leave", session);
+    if (stream) { stream.close(); stream = null; }
+    localStorage.removeItem(`corner-room-${session.code}`);
+    history.replaceState(null, "", "/");
+    session = null; state = null; selectedPiece = null; hover = null;
+    $("room").classList.add("hidden");
+    $("entry").classList.remove("hidden");
+    $("code").value = "";
+    toast(wasPlaying ? "방에서 나왔어요. 내 자리는 AI가 이어서 플레이합니다." : "방에서 나왔어요.");
+  } catch (error) { toast(error.message); }
+  finally { $("leave").disabled = false; }
+};
 $("copy").onclick = async () => {
   try { await navigator.clipboard.writeText(`${location.origin}/?room=${state.code}`); toast("초대 링크를 복사했어요."); }
   catch { toast(`방 코드: ${state.code}`); }
