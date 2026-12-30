@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const G = require("./game");
+const AI = require("./ai");
 const server = require("./server");
 
 test("four complete sets of 21 distinct polyominoes", () => {
@@ -25,6 +26,17 @@ test("corners, diagonal contact, and edge exclusion", () => {
   assert.equal(game.board[380], 3);
 });
 
+test("AI chooses a legal opening and a legal follow-up", () => {
+  const game = G.createGame();
+  const first = AI.chooseMove(game, 3, () => 0.5);
+  assert.equal(G.placementError(game, 3, first.pieceId, first.orientation, first.x, first.y), null);
+  game.turn = 3;
+  assert.equal(G.place(game, 3, first.pieceId, first.orientation, first.x, first.y), null);
+  const second = AI.chooseMove(game, 3, () => 0.5);
+  assert.equal(G.placementError(game, 3, second.pieceId, second.orientation, second.x, second.y), null);
+  assert.notEqual(first.pieceId, second.pieceId);
+});
+
 test("server accepts four friends and enforces turn order", async t => {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
@@ -45,4 +57,22 @@ test("server accepts four friends and enforces turn order", async t => {
   assert.equal(state.game.turn, 1);
   assert.equal(state.game.board[0], 0);
   assert.equal(state.players.length, 4);
+
+  const trio = [(await post("create", { name: "방장" })).body];
+  for (const name of ["친구 1", "친구 2"]) trio.push((await post("join", { name, code: trio[0].code })).body);
+  assert.equal((await post("start", trio[0])).status, 200);
+  const trioState = () => fetch(`${base}/api/state?code=${trio[0].code}&token=${trio[0].token}`).then(r => r.json());
+  let aiState = await trioState();
+  assert.equal(aiState.players[3].ai, true);
+  assert.equal((await post("place", { code: trio[0].code, token: null, pieceId: 0, orientation: 0, x: 0, y: 19 })).status, 403);
+  for (const [index, x, y] of [[0, 0, 0], [1, 19, 0], [2, 19, 19]]) {
+    assert.equal((await post("place", { ...trio[index], pieceId: 0, orientation: 0, x, y })).status, 200);
+  }
+  for (let attempt = 0; attempt < 40; attempt++) {
+    aiState = await trioState();
+    if (aiState.game.used[3].length > 0) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(aiState.game.used[3].length, 1);
+  assert.equal(aiState.game.turn, 0);
 });

@@ -67,17 +67,19 @@ function renderLobby() {
   const seats = $("lobby-seats");
   seats.replaceChildren();
   for (let index = 0; index < 4; index++) {
-    const player = state.players[index];
+    const player = state.players[index] || (index === 3 && state.players.length === 3 ? { name: "코너봇", ai: true } : null);
     const card = document.createElement("div");
     card.className = `seat-card${player ? "" : " empty"}`;
     const number = document.createElement("span"); number.className = "seat-number"; number.textContent = `PLAYER 0${index + 1}`;
     const icon = document.createElement("div"); icon.className = `seat-icon ${G.COLORS[index]}`; icon.textContent = ["◆", "●", "■", "▲"][index];
     const name = document.createElement("strong"); name.textContent = player ? player.name + (index === state.seat ? " (나)" : "") : "참가자 기다리는 중";
-    const caption = document.createElement("small"); caption.textContent = `${COLOR_KO[index]}${index === 0 ? " · 방장" : ""}`;
+    const caption = document.createElement("small"); caption.textContent = `${COLOR_KO[index]}${index === 0 ? " · 방장" : player?.ai ? " · AI 참가 예정" : ""}`;
     card.append(number, icon, name, caption); seats.append(card);
   }
-  $("start").disabled = state.seat !== 0 || state.players.length !== 4;
-  $("start").textContent = state.seat === 0 ? "게임 시작 →" : "방장이 시작하기를 기다리는 중";
+  $("start").disabled = state.seat !== 0 || state.players.length < 3;
+  $("start").textContent = state.seat === 0
+    ? state.players.length === 3 ? "AI와 시작 →" : state.players.length === 4 ? "4명으로 시작 →" : "친구를 기다리는 중"
+    : "방장이 시작하기를 기다리는 중";
 }
 
 function renderBoard() {
@@ -97,8 +99,8 @@ function renderPlayers() {
     const row = document.createElement("div");
     row.className = `player-row${state.game.turn === index ? " active" : ""}`;
     const dot = document.createElement("span"); dot.className = `player-dot ${player.color}`;
-    const name = document.createElement("span"); name.className = "player-name"; name.textContent = `${player.name}${index === state.seat ? " (나)" : ""}`;
-    const status = document.createElement("span"); status.className = "player-status"; status.textContent = state.game.blocked[index] ? "종료" : state.game.turn === index ? "차례" : "";
+    const name = document.createElement("span"); name.className = "player-name"; name.textContent = `${player.name}${index === state.seat ? " (나)" : player.ai ? " (AI)" : ""}`;
+    const status = document.createElement("span"); status.className = "player-status"; status.textContent = state.game.blocked[index] ? "종료" : state.game.turn === index ? player.ai ? "생각 중" : "차례" : "";
     const score = document.createElement("span"); score.className = "player-score"; score.textContent = state.game.scores[index];
     row.append(dot, name, status, score); box.append(row);
   });
@@ -148,13 +150,13 @@ function render() {
   $("play").classList.toggle("hidden", !state.game);
   if (!state.game) {
     $("room-title").textContent = "친구들을 기다리는 중";
-    $("room-subtitle").textContent = `${state.players.length} / 4명 참가 · 초대 링크를 보내세요.`;
+    $("room-subtitle").textContent = `${state.players.length} / 4명 참가 · ${state.players.length === 3 ? "지금 AI와 시작하거나 친구 한 명을 더 초대하세요." : "초대 링크를 보내세요."}`;
     renderLobby(); return;
   }
   $("room-title").textContent = state.game.finished ? "한 판이 끝났어요" : "게임이 시작됐어요";
   $("room-subtitle").textContent = `내 색깔: ${COLOR_KO[state.seat]} · 내 모서리에서 시작하세요.`;
   const turn = state.game.turn;
-  $("turn-label").textContent = state.game.finished ? "게임 종료" : turn === state.seat ? "내 차례예요!" : `${state.players[turn].name}의 차례`;
+  $("turn-label").textContent = state.game.finished ? "게임 종료" : turn === state.seat ? "내 차례예요!" : state.players[turn].ai ? "코너봇이 생각 중…" : `${state.players[turn].name}의 차례`;
   $("turn-detail").textContent = state.game.finished ? "점수를 확인하세요" : `(${COLOR_KO[turn]})`;
   $("move-count").textContent = `${state.game.moves}번째 조각`;
   renderBoard(); renderPlayers(); renderPieces(); renderResult();

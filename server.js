@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const Game = require("./game");
+const AI = require("./ai");
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -24,11 +25,11 @@ function code() {
 }
 
 function publicState(room, token) {
-  const seat = room.players.findIndex(player => player.token === token);
+  const seat = room.players.findIndex(player => !player.ai && player.token === token);
   return {
     code: room.code,
     seat,
-    players: room.players.map((player, index) => ({ name: player.name, color: Game.COLORS[index] })),
+    players: room.players.map((player, index) => ({ name: player.name, color: Game.COLORS[index], ai: !!player.ai })),
     game: room.game ? {
       board: room.game.board,
       used: room.game.used,
@@ -49,10 +50,33 @@ function broadcast(room) {
   }
 }
 
+function scheduleAi(room) {
+  if (room.aiTimer || !room.game || room.game.finished || !room.players[room.game.turn]?.ai) return;
+  room.aiTimer = setTimeout(() => {
+    room.aiTimer = null;
+    if (!room.game || room.game.finished || !room.players[room.game.turn]?.ai) return;
+    const player = room.game.turn;
+    const move = AI.chooseMove(room.game, player);
+    if (move) {
+      const error = Game.place(room.game, player, move.pieceId, move.orientation, move.x, move.y);
+      if (error) { console.error("AI move rejected:", error); return; }
+    } else {
+      room.game.blocked[player] = true;
+      room.game.log.push({ type: "blocked", player });
+      const next = [1, 2, 3, 4].map(step => (player + step) % 4)
+        .find(index => !room.game.blocked[index] && Game.hasMove(room.game, index));
+      room.game.turn = next ?? -1;
+      room.game.finished = next === undefined;
+    }
+    broadcast(room);
+    scheduleAi(room);
+  }, 650);
+}
+
 function auth(body) {
   const room = rooms.get(String(body.code || "").toUpperCase());
   if (!room) return { error: "방을 찾을 수 없습니다." };
-  const seat = room.players.findIndex(player => player.token === body.token);
+  const seat = room.players.findIndex(player => !player.ai && player.token === body.token);
   if (seat < 0) return { error: "참가 정보가 없습니다. 초대 링크로 다시 들어와 주세요." };
   return { room, seat };
 }
@@ -117,8 +141,9 @@ async function api(req, res, pathname, url) {
   const { room, seat } = access;
   if (pathname === "/api/start") {
     if (seat !== 0) return send(res, 403, { error: "방장만 시작할 수 있습니다." });
-    if (room.players.length !== 4) return send(res, 409, { error: "4명이 모여야 시작할 수 있습니다." });
+    if (room.players.length < 3 || room.players.length > 4) return send(res, 409, { error: "친구 3명 또는 AI를 포함해 4명이 필요합니다." });
     if (room.game && !room.game.finished) return send(res, 409, { error: "진행 중인 게임이 있습니다." });
+    if (room.players.length === 3) room.players.push({ name: "코너봇", token: null, ai: true });
     room.game = Game.createGame();
     broadcast(room);
     return send(res, 200, { ok: true });
@@ -129,6 +154,7 @@ async function api(req, res, pathname, url) {
     const error = Game.place(room.game, seat, pieceId, orientation, x, y);
     if (error) return send(res, 400, { error });
     broadcast(room);
+    scheduleAi(room);
     return send(res, 200, { ok: true });
   }
   return send(res, 404, { error: "요청을 찾을 수 없습니다." });
