@@ -1,0 +1,164 @@
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const Game = require("./game");
+
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || "0.0.0.0";
+const publicDir = path.join(__dirname, "public");
+const rooms = new Map();
+const mime = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
+
+function send(res, status, value) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(value));
+}
+
+function code() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let result;
+  do { result = Array.from(crypto.randomBytes(6), b => alphabet[b % alphabet.length]).join(""); }
+  while (rooms.has(result));
+  return result;
+}
+
+function publicState(room, token) {
+  const seat = room.players.findIndex(player => player.token === token);
+  return {
+    code: room.code,
+    seat,
+    players: room.players.map((player, index) => ({ name: player.name, color: Game.COLORS[index] })),
+    game: room.game ? {
+      board: room.game.board,
+      used: room.game.used,
+      blocked: room.game.blocked,
+      turn: room.game.turn,
+      moves: room.game.moves,
+      finished: room.game.finished,
+      scores: room.players.map((_, index) => Game.score(room.game, index)),
+      log: room.game.log,
+    } : null,
+  };
+}
+
+function broadcast(room) {
+  for (const client of room.clients) {
+    try { client.res.write(`data: ${JSON.stringify(publicState(room, client.token))}\n\n`); }
+    catch { room.clients.delete(client); }
+  }
+}
+
+function auth(body) {
+  const room = rooms.get(String(body.code || "").toUpperCase());
+  if (!room) return { error: "방을 찾을 수 없습니다." };
+  const seat = room.players.findIndex(player => player.token === body.token);
+  if (seat < 0) return { error: "참가 정보가 없습니다. 초대 링크로 다시 들어와 주세요." };
+  return { room, seat };
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = "";
+    req.on("data", chunk => {
+      raw += chunk;
+      if (raw.length > 4096) { reject(new Error("요청이 너무 큽니다.")); req.destroy(); }
+    });
+    req.on("end", () => {
+      try { resolve(JSON.parse(raw || "{}")); }
+      catch { reject(new Error("잘못된 요청입니다.")); }
+    });
+    req.on("error", reject);
+  });
+}
+
+async function api(req, res, pathname, url) {
+  if (req.method === "GET" && pathname === "/api/state") {
+    const access = auth({ code: url.searchParams.get("code"), token: url.searchParams.get("token") });
+    if (access.error) return send(res, 403, { error: access.error });
+    return send(res, 200, publicState(access.room, url.searchParams.get("token")));
+  }
+  if (req.method === "GET" && pathname === "/api/events") {
+    const token = url.searchParams.get("token");
+    const access = auth({ code: url.searchParams.get("code"), token });
+    if (access.error) return send(res, 403, { error: access.error });
+    res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", Connection: "keep-alive" });
+    const client = { res, token };
+    access.room.clients.add(client);
+    res.write(`data: ${JSON.stringify(publicState(access.room, token))}\n\n`);
+    req.on("close", () => access.room.clients.delete(client));
+    return;
+  }
+  if (req.method !== "POST") return send(res, 405, { error: "허용되지 않는 요청입니다." });
+  let body;
+  try { body = await readBody(req); }
+  catch (error) { return send(res, 400, { error: error.message }); }
+
+  if (pathname === "/api/create") {
+    const name = String(body.name || "").trim().slice(0, 20);
+    if (!name) return send(res, 400, { error: "이름을 입력해 주세요." });
+    const room = { code: code(), players: [{ name, token: crypto.randomBytes(24).toString("hex") }], game: null, clients: new Set(), created: Date.now() };
+    rooms.set(room.code, room);
+    return send(res, 200, { code: room.code, token: room.players[0].token });
+  }
+  if (pathname === "/api/join") {
+    const room = rooms.get(String(body.code || "").trim().toUpperCase());
+    const name = String(body.name || "").trim().slice(0, 20);
+    if (!room) return send(res, 404, { error: "방을 찾을 수 없습니다." });
+    if (!name) return send(res, 400, { error: "이름을 입력해 주세요." });
+    if (room.game || room.players.length >= 4) return send(res, 409, { error: "이미 시작했거나 가득 찬 방입니다." });
+    const token = crypto.randomBytes(24).toString("hex");
+    room.players.push({ name, token });
+    broadcast(room);
+    return send(res, 200, { code: room.code, token });
+  }
+  const access = auth(body);
+  if (access.error) return send(res, 403, { error: access.error });
+  const { room, seat } = access;
+  if (pathname === "/api/start") {
+    if (seat !== 0) return send(res, 403, { error: "방장만 시작할 수 있습니다." });
+    if (room.players.length !== 4) return send(res, 409, { error: "4명이 모여야 시작할 수 있습니다." });
+    if (room.game && !room.game.finished) return send(res, 409, { error: "진행 중인 게임이 있습니다." });
+    room.game = Game.createGame();
+    broadcast(room);
+    return send(res, 200, { ok: true });
+  }
+  if (pathname === "/api/place") {
+    if (!room.game) return send(res, 409, { error: "아직 게임이 시작되지 않았습니다." });
+    const { pieceId, orientation, x, y } = body;
+    const error = Game.place(room.game, seat, pieceId, orientation, x, y);
+    if (error) return send(res, 400, { error });
+    broadcast(room);
+    return send(res, 200, { ok: true });
+  }
+  return send(res, 404, { error: "요청을 찾을 수 없습니다." });
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  const pathname = url.pathname;
+  if (pathname.startsWith("/api/")) return void api(req, res, pathname, url);
+  const filename = pathname === "/" ? "index.html" : pathname === "/game.js" ? null : pathname.slice(1);
+  const file = filename === null ? path.join(__dirname, "game.js") : path.resolve(publicDir, filename);
+  if (filename !== null && !(file === publicDir || file.startsWith(publicDir + path.sep))) {
+    res.writeHead(403); res.end(); return;
+  }
+  fs.readFile(file, (error, data) => {
+    if (error) { res.writeHead(404); res.end("Not found"); return; }
+    res.writeHead(200, { "Content-Type": mime[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });
+    res.end(data);
+  });
+});
+
+const heartbeat = setInterval(() => {
+  for (const room of rooms.values()) for (const client of room.clients) {
+    try { client.res.write(": ping\n\n"); } catch { room.clients.delete(client); }
+  }
+  for (const [id, room] of rooms) {
+    if (Date.now() - room.created > 24 * 60 * 60 * 1000 && room.clients.size === 0) rooms.delete(id);
+  }
+}, 25000);
+heartbeat.unref();
+
+if (require.main === module) server.listen(PORT, HOST, () => console.log(`Corner game: http://localhost:${PORT}`));
+module.exports = server;
