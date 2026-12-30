@@ -5,6 +5,7 @@ let state = null, session = null, stream = null;
 let selectedPiece = null, orientation = 0, hover = null, busy = false, toastTimer;
 let serverOffset = 0;
 let resultDismissed = false;
+let aiUpdatePending = false;
 const cells = [];
 
 function toast(message) {
@@ -83,18 +84,23 @@ function renderLobby() {
   const seats = $("lobby-seats");
   seats.replaceChildren();
   for (let index = 0; index < 4; index++) {
-    const player = state.players[index] || (index === 3 && state.players.length === 3 ? { name: "코너봇", ai: true } : null);
+    const player = state.players[index];
     const card = document.createElement("div");
     card.className = `seat-card${player ? "" : " empty"}`;
     const number = document.createElement("span"); number.className = "seat-number"; number.textContent = `PLAYER 0${index + 1}`;
     const icon = document.createElement("div"); icon.className = `seat-icon ${G.COLORS[index]}`; icon.textContent = ["◆", "●", "■", "▲"][index];
     const name = document.createElement("strong"); name.textContent = player ? player.name + (index === state.seat ? " (나)" : "") : "참가자 기다리는 중";
-    const caption = document.createElement("small"); caption.textContent = `${COLOR_KO[index]}${index === state.hostSeat ? " · 방장" : player?.ai ? " · AI 참가 예정" : ""}`;
+    const caption = document.createElement("small"); caption.textContent = `${COLOR_KO[index]}${index === state.hostSeat ? " · 방장" : player?.ai ? " · AI" : ""}`;
     card.append(number, icon, name, caption); seats.append(card);
   }
-  $("start").disabled = state.seat !== state.hostSeat || state.players.length < 3;
-  $("start").textContent = state.seat === state.hostSeat
-    ? state.players.length === 3 ? "AI와 시작 →" : state.players.length === 4 ? "4명으로 시작 →" : "친구를 기다리는 중"
+  const aiCount = state.players.filter(player => player.ai).length;
+  const isHost = state.seat === state.hostSeat;
+  $("ai-count").textContent = `${aiCount}명`;
+  $("ai-minus").disabled = aiUpdatePending || !isHost || aiCount === 0;
+  $("ai-plus").disabled = aiUpdatePending || !isHost || aiCount >= 3 || state.players.length >= 4;
+  $("start").disabled = !isHost || state.players.length !== 4;
+  $("start").textContent = isHost
+    ? state.players.length === 4 ? "게임 시작 →" : "4명 모이면 시작"
     : "방장이 시작하기를 기다리는 중";
 }
 
@@ -182,7 +188,7 @@ function render() {
   $("play").classList.toggle("hidden", !state.game);
   if (!state.game) {
     $("room-title").textContent = "친구들을 기다리는 중";
-    $("room-subtitle").textContent = `${state.players.length} / 4명 참가 · ${state.players.length === 3 ? "지금 AI와 시작하거나 친구 한 명을 더 초대하세요." : "초대 링크를 보내세요."}`;
+    $("room-subtitle").textContent = `${state.players.length} / 4자리 준비 · 친구를 초대하거나 AI를 추가하세요.`;
     renderLobby(); return;
   }
   $("room-title").textContent = state.game.finished ? "한 판이 끝났어요" : "게임이 시작됐어요";
@@ -280,6 +286,24 @@ $("join").onclick = async () => {
   } catch (error) { toast(error.message); }
 };
 $("start").onclick = async () => { try { await request("start", session); } catch (error) { toast(error.message); } };
+async function changeAiCount(delta) {
+  if (!state || state.game || aiUpdatePending) return;
+  const count = state.players.filter(player => player.ai).length + delta;
+  aiUpdatePending = true;
+  renderLobby();
+  try {
+    await request("set-ai", { ...session, count });
+    const query = new URLSearchParams(session);
+    const response = await fetch(`/api/state?${query}`);
+    const next = await response.json();
+    if (!response.ok) throw new Error(next.error);
+    state = next;
+  }
+  catch (error) { toast(error.message); }
+  finally { aiUpdatePending = false; if (state && !state.game) render(); }
+}
+$("ai-minus").onclick = () => changeAiCount(-1);
+$("ai-plus").onclick = () => changeAiCount(1);
 $("end-again").onclick = async () => { try { await request("start", session); } catch (error) { toast(error.message); } };
 $("end-view").onclick = () => { resultDismissed = true; renderResult(); };
 $("show-result").onclick = () => { resultDismissed = false; renderResult(); };

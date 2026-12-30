@@ -71,6 +71,8 @@ test("server accepts four friends and enforces turn order", async t => {
 
   const trio = [(await post("create", { name: "방장" })).body];
   for (const name of ["친구 1", "친구 2"]) trio.push((await post("join", { name, code: trio[0].code })).body);
+  assert.equal((await post("start", trio[0])).status, 409);
+  assert.equal((await post("set-ai", { ...trio[0], count: 1 })).status, 200);
   assert.equal((await post("start", trio[0])).status, 200);
   const trioState = () => fetch(`${base}/api/state?code=${trio[0].code}&token=${trio[0].token}`).then(r => r.json());
   let aiState = await trioState();
@@ -112,11 +114,45 @@ test("server accepts four friends and enforces turn order", async t => {
   assert.equal(waitingState.players.length, 2);
   assert.equal((await post("start", waiting[2])).status, 409);
   const last = (await post("join", { name: "마지막 친구", code: waiting[0].code })).body;
+  assert.equal((await post("set-ai", { ...waiting[2], count: 1 })).status, 200);
   assert.equal((await post("start", waiting[2])).status, 200);
   assert.equal((await post("leave", waiting[2])).status, 200);
   assert.equal((await post("leave", waiting[3])).status, 200);
   assert.equal((await post("leave", last)).status, 200);
   assert.equal((await fetch(`${base}/api/state?code=${waiting[0].code}&token=${last.token}`)).status, 403);
+
+  const solo = (await post("create", { name: "혼자 플레이" })).body;
+  assert.equal((await post("set-ai", { ...solo, count: 4 })).status, 400);
+  assert.equal((await post("set-ai", { ...solo, count: 3 })).status, 200);
+  let soloState = await trioStateFor(solo);
+  assert.equal(soloState.players.filter(player => player.ai).length, 3);
+  assert.equal((await post("join", { name: "추가 친구", code: solo.code })).status, 409);
+  assert.equal((await post("start", solo)).status, 200);
+  assert.equal((await post("place", { ...solo, pieceId: 0, orientation: 0, x: 0, y: 0 })).status, 200);
+  for (let attempt = 0; attempt < 60; attempt++) {
+    soloState = await trioStateFor(solo);
+    if (soloState.game.used.slice(1).every(used => used.length === 1)) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.ok(soloState.game.used.slice(1).every(used => used.length === 1));
+  assert.equal(soloState.game.turn, 0);
+  assert.equal((await post("leave", solo)).status, 200);
+
+  const duo = (await post("create", { name: "두 명 방장" })).body;
+  assert.equal((await post("set-ai", { ...duo, count: 2 })).status, 200);
+  const duoFriend = (await post("join", { name: "두 번째 사람", code: duo.code })).body;
+  let duoState = await trioStateFor(duoFriend);
+  assert.equal(duoState.seat, 1);
+  assert.deepEqual(duoState.players.map(player => player.ai), [false, false, true, true]);
+  assert.equal((await post("set-ai", { ...duoFriend, count: 1 })).status, 403);
+  assert.equal((await post("set-ai", { ...duo, count: 3 })).status, 400);
+  assert.equal((await post("set-ai", { ...duo, count: 1 })).status, 200);
+  duoState = await trioStateFor(duo);
+  assert.equal(duoState.players.length, 3);
+  assert.equal((await post("set-ai", { ...duo, count: 2 })).status, 200);
+  assert.equal((await post("start", duo)).status, 200);
+  assert.equal((await post("leave", duo)).status, 200);
+  assert.equal((await post("leave", duoFriend)).status, 200);
 
   const priorDuration = process.env.TURN_MS;
   process.env.TURN_MS = "250";

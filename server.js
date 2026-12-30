@@ -193,13 +193,25 @@ async function api(req, res, pathname, url) {
     if (!name) return send(res, 400, { error: "이름을 입력해 주세요." });
     if (room.game || room.players.length >= 4) return send(res, 409, { error: "이미 시작했거나 가득 찬 방입니다." });
     const token = crypto.randomBytes(24).toString("hex");
-    room.players.push({ name, token });
+    const firstAi = room.players.findIndex(player => player.ai);
+    room.players.splice(firstAi < 0 ? room.players.length : firstAi, 0, { name, token });
     broadcast(room);
     return send(res, 200, { code: room.code, token });
   }
   const access = auth(body);
   if (access.error) return send(res, 403, { error: access.error });
   const { room, seat } = access;
+  if (pathname === "/api/set-ai") {
+    if (room.hostToken !== body.token) return send(res, 403, { error: "방장만 AI 인원을 바꿀 수 있습니다." });
+    if (room.game) return send(res, 409, { error: "게임이 시작된 뒤에는 AI 인원을 바꿀 수 없습니다." });
+    const count = body.count;
+    const humans = room.players.filter(player => !player.ai);
+    if (!Number.isInteger(count) || count < 0 || count > 3 || humans.length + count > 4)
+      return send(res, 400, { error: "AI는 빈자리에 최대 3명까지 추가할 수 있습니다." });
+    room.players = [...humans, ...Array.from({ length: count }, (_, index) => ({ name: `코너봇 ${index + 1}`, token: null, ai: true }))];
+    broadcast(room);
+    return send(res, 200, { ok: true });
+  }
   if (pathname === "/api/leave") {
     if (room.game) room.players[seat] = { name: `코너봇 ${seat + 1}`, token: null, ai: true };
     else room.players.splice(seat, 1);
@@ -218,9 +230,8 @@ async function api(req, res, pathname, url) {
   }
   if (pathname === "/api/start") {
     if (room.hostToken !== body.token) return send(res, 403, { error: "방장만 시작할 수 있습니다." });
-    if (room.players.length < 3 || room.players.length > 4) return send(res, 409, { error: "친구 3명 또는 AI를 포함해 4명이 필요합니다." });
+    if (room.players.length !== 4) return send(res, 409, { error: "사람과 AI를 합쳐 4명이 필요합니다." });
     if (room.game && !room.game.finished) return send(res, 409, { error: "진행 중인 게임이 있습니다." });
-    if (room.players.length === 3) room.players.push({ name: "코너봇", token: null, ai: true });
     room.game = Game.createGame();
     armTurn(room);
     broadcast(room);
